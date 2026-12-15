@@ -54,8 +54,11 @@ The app already calls `https://checkthebay.onrender.com`. `render.yaml` describe
 (free plan, Node 22, health check `/api/health`). Pushing to `main` redeploys when auto-deploy is on.
 After a deploy, run `npm run smoke` to verify production.
 
-Free-tier note: Render sleeps the service after 15 minutes without traffic; the first request after
-that takes ~30–60 s.
+Free-tier note: Render sleeps the service after 15 minutes without traffic. The
+`Keep-alive & production check` GitHub Actions workflow pings `/api/health` every 10 minutes to keep it
+awake (one always-on service fits in Render's 750 free hours/month) and runs the smoke check daily;
+a failed run emails the repo owner. GitHub pauses scheduled workflows after 60 days without repo
+activity — re-enable it from the Actions tab if that happens.
 
 ### Environment variables
 

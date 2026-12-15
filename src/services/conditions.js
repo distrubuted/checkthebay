@@ -8,9 +8,12 @@
 import {
   BAY_CENTER, BAY_WATER_TEMP_PRIORITY, BAY_WIND_PRIORITY, MARINE_ZONES, NWS_OBS_STATIONS, RADAR,
 } from "../config/stations.js";
+import { resolveLocation } from "../config/locations.js";
+import { THRESHOLDS, bayStatus, levelRank, visibilityStatus } from "../config/thresholds.js";
 import { cached } from "../lib/cache.js";
 import { fetchHead } from "../lib/http.js";
-import { toCardinal, bayStatus } from "../lib/units.js";
+import { BAY_TZ } from "../lib/time.js";
+import { toCardinal } from "../lib/units.js";
 import { getMoon, getSun } from "../sources/astro.js";
 import * as nws from "../sources/nws.js";
 import { getBeacons } from "./beacons.js";
@@ -56,7 +59,17 @@ function getWeatherObs() {
   });
 }
 
+// Short names for the airport stations; these are land observations, not on the water.
+const OBS_STATION_NAMES = {
+  KBFM: "Mobile Downtown Airport",
+  KMOB: "Mobile Regional Airport",
+  KJKA: "Gulf Shores Airport",
+};
+
 function formatWeather(o) {
+  const name = OBS_STATION_NAMES[o.station] || o.stationName || null;
+  const vis = o.visibilityMi ?? null;
+  const fog = /fog|mist|haze|smoke/i.test(o.conditions || "");
   return {
     temperature: o.temperatureF,
     feelsLike: o.feelsLikeF,
@@ -65,9 +78,16 @@ function formatWeather(o) {
     conditions: o.conditions,
     dewpoint: o.dewpointF ?? null,
     pressureInHg: o.pressureInHg ?? null,
-    station: o.stationName ? `${o.station} ${o.stationName}` : o.station,
+    station: o.fromForecast ? o.station : name ? `${o.station} (${name})` : o.station,
+    stationId: o.fromForecast ? null : o.station,
+    stationName: name,
+    stationNote: o.fromForecast ? "Forecast, not an observation" : "Airport observation on land, not on the water",
     source: o.fromForecast ? "NWS hourly forecast" : "NWS observation",
     updatedAt: o.observedAt,
+    fog,
+    visibilityStatus: visibilityStatus(vis),
+    // Show visibility on the home card only when it is reduced.
+    showVisibility: vis != null && vis < THRESHOLDS.visibility.showBelowMi,
   };
 }
 
@@ -116,6 +136,7 @@ function buildWater(beacons) {
   return {
     temperatureF: t?.waterTempF ?? null,
     temperatureStation: t?.name ?? null,
+    temperatureSource: t?.sources.waterTempF?.source ?? null,
     temperatureUpdatedAt: t?.sources.waterTempF?.observedAt ?? null,
     salinityPsu: sal?.salinityPsu ?? null,
     salinityStation: sal?.name ?? null,
@@ -137,6 +158,7 @@ async function getMarine() {
           ...p,
           waves: nws.parseWaveHeight(p.text),
           wind: nws.parseForecastWind(p.text),
+          chop: nws.parseChop(p.text),
         })),
       };
     return { south: zone(south, MARINE_ZONES.south), north: zone(north, MARINE_ZONES.north) };
@@ -150,6 +172,8 @@ async function getMarine() {
       period: now?.name ?? null,
       waveHeight,
       waveHeightText: waveHeight == null ? null : `${waveHeight} ft`,
+      // The headline wave height is a forecast (NWS), not a buoy measurement.
+      waveHeightSource: "forecast",
       zones: [south, north].filter(Boolean),
       source: "NWS Mobile coastal waters forecast",
       updatedAt: south.issuedAt,
@@ -184,27 +208,123 @@ async function getRadar() {
   });
 }
 
-// Overall go/no-go using the same thresholds as the app's station status.
-function overallRating({ wind, marine, alerts }) {
-  const gust = wind?.gust ?? null;
-  const sustained = wind?.speed ?? null;
-  const effectiveWind = Math.max(sustained ?? 0, gust != null ? gust - 5 : 0);
-  const status = bayStatus(sustained == null ? null : effectiveWind, marine?.waveHeight ?? null);
-  const marineAlerts = (alerts || []).filter((a) => /small craft|gale|storm|hurricane|marine|rip current/i.test(a.event));
-  let rating = status === "rough" ? "bad" : status === "caution" ? "caution" : status === "good" ? "good" : "unknown";
-  const reasons = [];
-  if (sustained != null) reasons.push(`Wind ${Math.round(sustained)} kt${gust ? ` gusting ${Math.round(gust)}` : ""}`);
-  if (marine?.waveHeight != null) reasons.push(`waves up to ${marine.waveHeight} ft`);
-  if (marineAlerts.length) {
-    reasons.push(marineAlerts.map((a) => a.event).join(", "));
-    if (rating === "good") rating = "caution";
-  }
-  return { rating, status, ratingReason: reasons.join("; ") || null };
+// ---- advisories (NWS marine alerts for the Mobile Bay zones) ----
+
+const BAY_ZONES = [MARINE_ZONES.north.zone, MARINE_ZONES.south.zone];
+const ZONE_NAMES = Object.fromEntries(Object.values(MARINE_ZONES).map((z) => [z.zone, z.name]));
+// Warnings mean no-go; advisories and statements mean caution.
+const NO_GO_EVENTS = /gale warning|storm warning|hurricane|tropical storm warning|special marine warning|hazardous seas warning|tsunami warning/i;
+
+export function buildAdvisories(alerts, preferredZone) {
+  return (alerts || [])
+    .map((a) => {
+      const zones = (a.zones || []).filter((z) => BAY_ZONES.includes(z));
+      if (!zones.length) return null;
+      const zone = zones.includes(preferredZone) ? preferredZone : zones[0];
+      return {
+        id: a.id,
+        event: a.event,
+        headline: a.headline,
+        onset: a.onset ?? null,
+        ends: a.ends ?? a.expires ?? null,
+        zone,
+        zoneName: ZONE_NAMES[zone],
+        zones,
+        severity: a.severity ?? null,
+        level: NO_GO_EVENTS.test(a.event || "") ? "rough" : "caution",
+        description: a.description ?? null,
+        instruction: a.instruction ?? null,
+      };
+    })
+    .filter(Boolean)
+    .sort((x, y) => levelRank(y.level) - levelRank(x.level));
 }
 
-export async function getConditions() {
+// ---- "Next:" forecast line ----
+
+const range = (lo, hi, unit) => (lo == null ? null : lo === hi || hi == null ? `${lo} ${unit}` : `${lo}–${hi} ${unit}`);
+
+export function buildOutlook(marine, zoneId) {
+  const zones = marine?.zones || [];
+  const zone = zones.find((z) => z.zone === zoneId) || zones.find((z) => z.zone === MARINE_ZONES.south.zone) || zones[0];
+  const p = zone?.periods?.[1];
+  if (!p) return null;
+  const w = p.wind;
+  const windText = w ? [w.direction, range(w.minKts, w.maxKts, "kts")].filter(Boolean).join(" ") : null;
+  const wavesText = !p.waves ? null : p.waves.minFt === 0 ? `up to ${p.waves.maxFt} ft` : range(p.waves.minFt, p.waves.maxFt, "ft");
+  const level = bayStatus(w?.maxKts ?? null, p.waves?.maxFt ?? null, w?.gustKts ?? null);
+  const parts = [windText, p.name].filter(Boolean).join(" ");
+  return {
+    zone: zone.zone,
+    zoneName: zone.name,
+    period: p.name,
+    text: p.text,
+    wind: w,
+    waves: p.waves,
+    chop: p.chop,
+    level,
+    // e.g. "NW 15–20 kts Tuesday Night, 2 ft, choppy"
+    summary: [parts || null, wavesText, p.chop].filter(Boolean).join(", "),
+  };
+}
+
+// ---- overall rating ----
+
+const RATING = { good: "good", caution: "caution", rough: "bad", unknown: "unknown" };
+const STATUS_FROM_RATING = { good: "good", caution: "caution", bad: "rough", unknown: "unknown" };
+
+/**
+ * Overall go / caution / no-go. Each factor can only raise the level:
+ * observed wind + forecast waves, visibility, active advisories, and the next forecast period.
+ */
+export function overallRating({ wind, marine, weather, advisories = [], outlook = null }) {
+  const gust = wind?.gust ?? null;
+  const sustained = wind?.speed ?? null;
+  const factors = [];
+  const now = bayStatus(sustained, marine?.waveHeight ?? null, gust);
+  let level = now;
+  const parts = [];
+  if (sustained != null) parts.push(`Wind ${Math.round(sustained)} kt${gust ? ` gusting ${Math.round(gust)}` : ""}`);
+  if (marine?.waveHeight != null) parts.push(`waves up to ${marine.waveHeight} ft (forecast)`);
+  if (parts.length) factors.push({ factor: "conditions", level: now, text: parts.join(", ") });
+
+  const vis = weather?.visibility ?? null;
+  const visLevel = visibilityStatus(vis);
+  if (visLevel && visLevel !== "good") {
+    const what = weather?.fog ? "Fog" : "Low visibility";
+    factors.push({ factor: "visibility", level: visLevel, text: `${what}, visibility ${vis} mi` });
+  } else if (weather?.fog && vis != null && vis < THRESHOLDS.visibility.showBelowMi) {
+    factors.push({ factor: "visibility", level: "good", text: `Patchy fog, visibility ${vis} mi` });
+  }
+
+  for (const a of advisories) factors.push({ factor: "advisory", level: a.level, text: a.event });
+
+  if (outlook && levelRank(outlook.level) > levelRank(now === "unknown" ? "good" : now)) {
+    const windBuild = outlook.wind && bayStatus(outlook.wind.maxKts, null, outlook.wind.gustKts) === outlook.level;
+    factors.push({
+      factor: "outlook",
+      level: outlook.level,
+      text: `${windBuild ? "Building wind" : "Building seas"}: ${outlook.summary}`,
+    });
+  }
+
+  for (const f of factors) {
+    if (level === "unknown" && f.factor !== "conditions") level = "good";
+    if (levelRank(f.level) > levelRank(level)) level = f.level;
+  }
+  const rating = RATING[level] || "unknown";
+  return {
+    rating,
+    status: STATUS_FROM_RATING[rating],
+    ratingReason: factors.map((f) => f.text).join("; ") || null,
+    ratingFactors: factors,
+  };
+}
+
+export async function getConditions(query = {}) {
+  const loc = resolveLocation(query.location);
   const [tides, obs, beacons, marine, alerts, radar] = await Promise.all([
-    safe("tides", () => getTides()),
+    safe("tides", () => getTides({ station: loc.tideStation, location: query.location })),
     safe("weather", getWeatherObs),
     safe("beacons", getBeacons),
     safe("marine", getMarine),
@@ -215,10 +335,16 @@ export async function getConditions() {
   const wind = buildWind(beacons.stations ? beacons : { stations: [] }, obs.error ? null : obs);
   const water = beacons.stations ? buildWater(beacons) : { temperatureF: null };
   const alertList = Array.isArray(alerts) ? alerts : [];
+  const advisories = buildAdvisories(alertList, loc.marineZone);
+  const outlook = marine.zones ? buildOutlook(marine, loc.marineZone) : null;
   return {
     updatedAt: new Date().toISOString(),
     location: "Mobile Bay, AL",
-    ...overallRating({ wind, marine, alerts: alertList }),
+    homeLocation: { id: loc.id, name: loc.name, tideStation: loc.tideStation, marineZone: loc.marineZone },
+    timeZone: BAY_TZ,
+    ...overallRating({ wind, marine, weather, advisories, outlook }),
+    advisories,
+    outlook,
     tides,
     weather,
     wind,
@@ -228,5 +354,6 @@ export async function getConditions() {
     moon: getMoon(BAY_CENTER.lat, BAY_CENTER.lon),
     sun: getSun(BAY_CENTER.lat, BAY_CENTER.lon),
     radar,
+    thresholds: THRESHOLDS,
   };
 }

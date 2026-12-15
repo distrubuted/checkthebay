@@ -1,5 +1,6 @@
 // Live bay "beacons": merges DISL ARCOS, NOAA CO-OPS and NDBC into one reading per station.
 import { BEACONS } from "../config/stations.js";
+import { THRESHOLDS } from "../config/thresholds.js";
 import { cached } from "../lib/cache.js";
 import { cToF, hPaToInHg, msToKts, mToFt, round, toCardinal, bayStatus } from "../lib/units.js";
 import * as coops from "../sources/coops.js";
@@ -7,8 +8,13 @@ import * as ndbc from "../sources/ndbc.js";
 import * as disl from "../sources/disl.js";
 
 const SOURCE_TTL = 5 * 60 * 1000;
-const MET_MAX_AGE = 3 * 3600 * 1000;
+// Readers look back this far so we can report *when* a station last reported;
+// anything older than THRESHOLDS.staleAfterMinutes is then nulled and flagged stale.
+const MET_MAX_AGE = 6 * 3600 * 1000;
 const HYD_MAX_AGE = 6 * 3600 * 1000;
+const STALE_MS = THRESHOLDS.staleAfterMinutes * 60 * 1000;
+// Fields that make a station useful to a boater; pressure alone does not count as online.
+const CORE_FIELDS = ["windKts", "waterTempF", "waterLevelFt", "waveHeightFt", "airTempF"];
 
 // Fields that must come from the same instrument as a group.
 const GROUPS = {
@@ -152,19 +158,76 @@ export function mergeReadings(perSource) {
   return { readings, sources };
 }
 
-async function buildBeacon(beacon) {
+/**
+ * Split one source's values into fresh and stale, and drop placeholder wind
+ * (speed 0 with no gust and no direction: the sensor is reporting a fill value, not calm).
+ */
+export function screenValues(values, now = Date.now()) {
+  const fresh = {};
+  const stale = {};
+  const unavailable = {};
+  for (const [field, entry] of Object.entries(values)) {
+    (now - entry.time <= STALE_MS ? fresh : stale)[field] = entry;
+  }
+  // Gust and direction only count if they come from the same report as the speed.
+  if (fresh.windKts) {
+    for (const f of ["gustKts", "windDirDeg"]) {
+      if (fresh[f] && Math.abs(fresh[f].time - fresh.windKts.time) > 15 * 60 * 1000) delete fresh[f];
+    }
+  }
+  if (fresh.windKts && fresh.windKts.value === 0 && !fresh.gustKts && !fresh.windDirDeg) {
+    for (const f of GROUPS.wind) delete fresh[f];
+    unavailable.windKts = "placeholder";
+  }
+  return { fresh, stale, unavailable };
+}
+
+async function buildBeacon(beacon, now = Date.now()) {
   const settled = await Promise.allSettled(beacon.sources.map(readSource));
   const errors = [];
   const perSource = [];
+  const staleFields = {};
+  const unavailableFields = {};
   settled.forEach((r, i) => {
     const label = sourceLabel(beacon.sources[i]) + (beacon.sources[i].note ? ` — ${beacon.sources[i].note}` : "");
-    if (r.status === "fulfilled") perSource.push({ label, values: r.value });
-    else errors.push(`${label}: ${r.reason?.message || r.reason}`);
+    if (r.status !== "fulfilled") {
+      errors.push(`${label}: ${r.reason?.message || r.reason}`);
+      return;
+    }
+    const { fresh, stale, unavailable } = screenValues(r.value, now);
+    perSource.push({ label, values: fresh });
+    for (const [f, e] of Object.entries(stale)) {
+      const t = new Date(e.time).toISOString();
+      if (!staleFields[f] || staleFields[f] < t) staleFields[f] = t;
+    }
+    Object.assign(unavailableFields, unavailable);
   });
   const { readings, sources } = mergeReadings(perSource);
+  // A field we have fresh data for is neither stale nor unavailable.
+  for (const f of Object.keys(readings)) {
+    delete staleFields[f];
+    delete unavailableFields[f];
+  }
   const times = Object.values(sources).map((s) => Date.parse(s.observedAt));
   const latest = times.length ? Math.max(...times) : null;
+  const staleTimes = Object.values(staleFields).map(Date.parse);
+  const lastObserved = Math.max(latest ?? 0, ...staleTimes, 0) || null;
+  const online = CORE_FIELDS.some((f) => readings[f] != null);
+  const dataStatus = online ? "ok" : staleTimes.length || latest ? "stale" : "unavailable";
   const windDirText = toCardinal(readings.windDirDeg);
+  let offlineReason = null;
+  if (!online) {
+    if (lastObserved) {
+      const mins = Math.round((now - lastObserved) / 60000);
+      offlineReason = `No reading in the last ${THRESHOLDS.staleAfterMinutes} min (last ${mins >= 120 ? `${Math.round(mins / 60)} h` : `${mins} min`} ago)`;
+    } else if (unavailableFields.windKts === "placeholder") {
+      offlineReason = "Wind sensor reporting placeholder values";
+    } else if (!beacon.sources.length || beacon.sources.every((s) => s.disl && !disl.dislEnabled())) {
+      offlineReason = "No public realtime feed";
+    } else {
+      offlineReason = "Station not reporting";
+    }
+  }
   return {
     id: beacon.id,
     code: beacon.code,
@@ -173,21 +236,29 @@ async function buildBeacon(beacon) {
     lat: beacon.lat,
     lon: beacon.lon,
     owner: beacon.owner,
-    online: Object.keys(readings).length > 0,
+    online,
+    dataStatus,
+    stale: dataStatus === "stale",
+    ...(offlineReason ? { offlineReason } : {}),
     timestamp: latest ? new Date(latest).toISOString() : null,
-    ageMinutes: latest ? Math.round((Date.now() - latest) / 60000) : null,
+    ageMinutes: latest ? Math.round((now - latest) / 60000) : null,
+    lastObservedAt: lastObserved ? new Date(lastObserved).toISOString() : null,
     status: bayStatus(readings.windKts, readings.waveHeightFt),
+    // Every reading field is present; missing/stale ones are null, never 0.
+    ...Object.fromEntries(Object.keys(DIGITS).map((f) => [f, null])),
     ...readings,
     windDir: windDirText,
     windDirText,
     sources,
+    staleFields,
+    unavailableFields,
     ...(errors.length ? { errors } : {}),
   };
 }
 
 export async function getBeacons() {
   return cached("beacons:all", 2 * 60 * 1000, async () => {
-    const list = await Promise.all(BEACONS.map(buildBeacon));
+    const list = await Promise.all(BEACONS.map((b) => buildBeacon(b)));
     return { updatedAt: new Date().toISOString(), dislDirect: disl.dislEnabled(), stations: list };
   });
 }
@@ -205,6 +276,10 @@ export function toArcosRealtimeShape(b) {
     name: b.name,
     lat: b.lat,
     lon: b.lon,
+    online: b.online,
+    dataStatus: b.dataStatus,
+    offlineReason: b.offlineReason ?? null,
+    lastObservedAt: b.lastObservedAt,
     count: 1,
     data: [
       {
@@ -242,5 +317,9 @@ export function toWaveBuoyShape(b) {
     surfaceTempF: b.waterTempF ?? null,
     surfacePressureInHg: b.pressureInHg ?? null,
     status: b.status,
+    online: b.online,
+    dataStatus: b.dataStatus,
+    offlineReason: b.offlineReason ?? null,
+    lastObservedAt: b.lastObservedAt,
   };
 }

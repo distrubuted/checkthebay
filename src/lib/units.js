@@ -31,12 +31,5 @@ export function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-// Same thresholds the CheckTheBay app uses for station status (wind kts, waves ft).
-export function bayStatus(windKts, waveFt) {
-  if (windKts == null && waveFt == null) return "unknown";
-  const w = windKts ?? 0;
-  const h = waveFt ?? 0;
-  if (w <= 12 && h <= 1.5) return "good";
-  if (w <= 18 && h <= 3) return "caution";
-  return "rough";
-}
+// Thresholds live in config/thresholds.js.
+export { bayStatus } from "../config/thresholds.js";

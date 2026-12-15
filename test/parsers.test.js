@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./helpers.js";
 import { parseRealtime, latestValues } from "../src/sources/ndbc.js";
-import { parseWaveHeight, parseForecastWind } from "../src/sources/nws.js";
+import { parseWaveHeight, parseForecastWind, parseChop } from "../src/sources/nws.js";
+import { visibilityStatus } from "../src/config/thresholds.js";
 import { moonPhaseName } from "../src/sources/astro.js";
 import { localDayStart, parseCoopsTime, coopsDate } from "../src/lib/time.js";
 import { bayStatus, toCardinal } from "../src/lib/units.js";
@@ -37,7 +38,9 @@ test("NDBC string columns (spectral steepness) survive parsing", () => {
 
 test("marine forecast wave heights", () => {
   assert.deepEqual(parseWaveHeight("West winds 10 to 15 knots. Waves around 2 feet. Choppy."), { minFt: 2, maxFt: 2 });
-  assert.deepEqual(parseWaveHeight("Waves 1 foot or less, then around 2 feet after midnight."), { minFt: 0, maxFt: 1 });
+  // The whole sentence counts: a later "then around 2 feet" raises the max.
+  assert.deepEqual(parseWaveHeight("Waves 1 foot or less, then around 2 feet after midnight."), { minFt: 0, maxFt: 2 });
+  assert.deepEqual(parseWaveHeight("Waves around 2 feet in the morning, then 1 foot or less."), { minFt: 0, maxFt: 2 });
   assert.deepEqual(parseWaveHeight("Waves 1 to 2 feet. A light chop."), { minFt: 1, maxFt: 2 });
   assert.deepEqual(parseWaveHeight("Seas 3 to 5 feet."), { minFt: 3, maxFt: 5 });
   assert.deepEqual(parseWaveHeight("Waves less than 1 foot. Smooth."), { minFt: 0, maxFt: 1 });
@@ -47,9 +50,32 @@ test("marine forecast wave heights", () => {
 test("marine forecast winds", () => {
   assert.deepEqual(
     parseForecastWind("Northwest winds 10 to 15 knots with gusts up to 20 knots."),
-    { minKts: 10, maxKts: 15, gustKts: 20 }
+    { minKts: 10, maxKts: 15, gustKts: 20, direction: "NW" }
   );
-  assert.deepEqual(parseForecastWind("East winds around 5 knots."), { minKts: 5, maxKts: 5, gustKts: null });
+  assert.deepEqual(parseForecastWind("East winds around 5 knots."), { minKts: 5, maxKts: 5, gustKts: null, direction: "E" });
+  // Building wind later in the period counts toward the max.
+  assert.deepEqual(
+    parseForecastWind("Northwest winds 10 to 15 knots with gusts up to 20 knots, increasing to 15 to 20 knots late. Waves 1 foot or less."),
+    { minKts: 10, maxKts: 20, gustKts: 20, direction: "NW" }
+  );
+});
+
+test("marine forecast chop wording", () => {
+  assert.equal(parseChop("Waves around 2 feet. Choppy."), "choppy");
+  assert.equal(parseChop("Waves 1 foot or less. A moderate chop."), "moderate chop");
+  assert.equal(parseChop("Waves 1 foot or less. Smooth."), "smooth");
+  assert.equal(parseChop("Northwest winds 10 knots."), null);
+});
+
+test("thresholds: wind, gusts, waves, visibility", () => {
+  assert.equal(bayStatus(10, 1), "good");
+  assert.equal(bayStatus(10, 1, 20), "caution"); // gust 20 counts as 15
+  assert.equal(bayStatus(19, 1), "rough");
+  assert.equal(bayStatus(null, null), "unknown");
+  assert.equal(visibilityStatus(6), "good");
+  assert.equal(visibilityStatus(2.5), "caution");
+  assert.equal(visibilityStatus(0.5), "rough");
+  assert.equal(visibilityStatus(null), null);
 });
 
 test("moon phase names", () => {
@@ -95,4 +121,38 @@ test("beacon merge keeps wind fields from one instrument and falls through per f
   assert.equal(readings.airTempF, 60);
   assert.equal(readings.waterTempF, 62.3);
   assert.equal(sources.windKts.source, "B");
+});
+
+test("stale and placeholder readings are dropped, not reported as zero", async () => {
+  const { screenValues } = await import("../src/services/beacons.js");
+  const now = Date.parse("2026-12-15T00:10:00Z");
+  const fresh = now - 10 * 60000;
+  const old = now - 120 * 60000;
+  // Speed 0 with no gust and no direction is a placeholder.
+  const p = screenValues({ windKts: { value: 0, time: fresh }, airTempF: { value: 60, time: fresh } }, now);
+  assert.equal(p.fresh.windKts, undefined);
+  assert.equal(p.unavailable.windKts, "placeholder");
+  assert.equal(p.fresh.airTempF.value, 60);
+  // A direction from an older report does not rescue a placeholder.
+  const mixed = screenValues({ windKts: { value: 0, time: fresh }, windDirDeg: { value: 90, time: fresh - 60 * 60000 } }, now);
+  assert.equal(mixed.unavailable.windKts, "placeholder");
+  // Real calm with a direction is kept.
+  const calm = screenValues({ windKts: { value: 0, time: fresh }, windDirDeg: { value: 180, time: fresh } }, now);
+  assert.equal(calm.fresh.windKts.value, 0);
+  // Older than 90 min is stale.
+  const s = screenValues({ waterTempF: { value: 62, time: old } }, now);
+  assert.equal(s.fresh.waterTempF, undefined);
+  assert.equal(s.stale.waterTempF.value, 62);
+});
+
+test("rating: fog and visibility raise the level", async () => {
+  const { overallRating } = await import("../src/services/conditions.js");
+  const wind = { speed: 5, gust: null };
+  const marine = { waveHeight: 1 };
+  assert.equal(overallRating({ wind, marine, weather: { visibility: 10 } }).rating, "good");
+  const caution = overallRating({ wind, marine, weather: { visibility: 2, fog: true } });
+  assert.equal(caution.rating, "caution");
+  assert.match(caution.ratingReason, /Fog, visibility 2 mi/);
+  assert.equal(overallRating({ wind, marine, weather: { visibility: 0.5, fog: true } }).rating, "bad");
+  assert.equal(overallRating({ wind: { speed: null }, marine: { waveHeight: null }, weather: {} }).rating, "unknown");
 });

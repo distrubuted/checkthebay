@@ -26,6 +26,7 @@ export function installFetchMock() {
       }
       if (p.get("product") === "wind" && p.get("station") === "8735180") return respond(fixture("coops-wind.json"));
       if (p.get("product") === "water_temperature" && p.get("station") === "8735180") return respond(fixture("coops-wtemp.json"));
+      if (p.get("product") === "water_level" && p.get("station") === "8735180") return respond(fixture("coops-wlevel.json"));
       return respond(JSON.stringify({ error: { message: "No data was found." } }));
     }
     if (u.host === "www.ndbc.noaa.gov") {

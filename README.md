@@ -26,15 +26,31 @@ never blanks the app. A background loop refreshes the caches every 5 minutes.
 
 | Route | Notes |
 | --- | --- |
-| `GET /conditions` (alias `/full-conditions`) | Everything for the conditions screen: `tides, weather, wind, water, marine, alerts, moon, sun, radar, rating` |
-| `GET /tides` (alias `/conditions/tides`) | `?station=8733821` or `?lat=&lon=` (nearest NOAA station). Shape: `{ currentHeight, trend, nextHigh, nextLow, extremes[], hourly[], observed }` |
+| `GET /conditions` (alias `/full-conditions`) | Everything for the home and conditions screens: `rating, ratingReason, ratingFactors, advisories, outlook, tides, weather, wind, water, marine, alerts, moon, sun, radar, thresholds`. `?location=<home location id>` picks the tide station and bay zone |
+| `GET /tides` (alias `/conditions/tides`) | `?location=dauphin`, `?station=8735180` or `?lat=&lon=` (nearest). Default Point Clear (8733821). Shape: `{ stationLabel, datum, predictedNow, trend, nextHigh, nextLow, today[], extremes[], hourly[], observed, sun }` |
 | `GET /tides/stations` | NOAA tide stations around the bay |
+| `GET /locations` | The app's home locations → tide station + NWS bay zone, plus `thresholds` |
 | `GET /beacons`, `GET /beacons/:id` | Merged live readings per station, with per-field source + observation time |
 | `GET /stations`, `GET /stations.geojson` | Same stations as JSON / GeoJSON (for map layers) |
 | `GET /arcos/realtime/:CODE.json` | Drop-in replacement for the app's `api.disl.edu/arcos/realtime/...` calls |
 | `GET /buoys/sofar` | Shape used by the app's Sofar buoy card |
 | `GET /reefs/inshore` (legacy `/refs/inshore`) | Static inshore reef list |
 | `GET /health` | Uptime + cache status |
+
+Data rules the app can rely on:
+
+- **Advisories** (`advisories[]`: `event, headline, onset, ends, zone`) come straight from NWS active alerts
+  for GMZ630/GMZ631. Never parse them out of `ratingReason`.
+- **Outlook** is the next NWS forecast period for the location's zone (default GMZ631), e.g.
+  `NW 15–20 kts Tuesday, 2 ft, choppy`. If it is rougher than now, the rating rises ("Building wind").
+- **Thresholds** (wind, gusts, waves, visibility, staleness) live in `src/config/thresholds.js` and are
+  returned as `thresholds`. Visibility: shown under 5 mi, caution under 3 mi, no-go under 1 mi.
+- **Tides** request dates by the America/Chicago day. `observed` is the live gauge at the *same* station
+  (MLLW) with `differenceText` such as "Running 0.4 ft above predicted"; prediction-only stations
+  return `observed.available: false`.
+- **Missing is never zero.** Readings older than 90 min, or placeholder wind (0 kt with no gust and no
+  direction), come back `null`, listed in `staleFields`/`unavailableFields`, with `dataStatus`
+  (`ok`/`stale`/`unavailable`) and `offlineReason` on the station.
 
 Units: wind in knots, temperatures °F, heights in feet (tides relative to MLLW), timestamps in
 epoch seconds for tide points and ISO 8601 elsewhere.

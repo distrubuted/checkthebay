@@ -4,6 +4,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { TIDE_STATIONS } from "./config/stations.js";
+import { DEFAULT_LOCATION, HOME_LOCATIONS } from "./config/locations.js";
+import { THRESHOLDS } from "./config/thresholds.js";
 import { cacheStats } from "./lib/cache.js";
 import { dislEnabled } from "./sources/disl.js";
 import { getBeacon, getBeacons, toArcosRealtimeShape, toWaveBuoyShape } from "./services/beacons.js";
@@ -46,9 +48,12 @@ export function createApp() {
   api.get("/tides", tides);
   api.get("/conditions/tides", tides);
   api.get("/tides/stations", (_req, res) => res.json({ ok: true, stations: TIDE_STATIONS }));
+  api.get("/locations", (_req, res) =>
+    res.json({ ok: true, default: DEFAULT_LOCATION, locations: HOME_LOCATIONS, thresholds: THRESHOLDS }));
 
   // Everything for the conditions screen in one call.
-  const conditions = handle(() => getConditions());
+  // ?location=<home location id> picks the tide station and bay zone (see /api/locations).
+  const conditions = handle((req) => getConditions(req.query));
   api.get("/conditions", conditions);
   api.get("/full-conditions", conditions);
 
@@ -73,7 +78,8 @@ export function createApp() {
   api.get("/arcos/realtime/:file", handle(async (req) => {
     const code = req.params.file.replace(/\.json$/i, "");
     const b = await getBeacon(code);
-    return b && b.online ? toArcosRealtimeShape(b) : null;
+    // Known stations always answer 200 (offline ones with null readings and a reason), so the app never logs 404s.
+    return b ? toArcosRealtimeShape(b) : null;
   }));
   api.get("/buoys/:id", handle(async (req) => {
     const b = await getBeacon(req.params.id);
@@ -98,7 +104,7 @@ export function createApp() {
         dislEnabled() ? "DISL ARCOS API (direct)" : "DISL ARCOS API (disabled: set DISL_API_KEY)",
       ],
       routes: [
-        "/api/health", "/api/conditions", "/api/tides", "/api/tides/stations", "/api/beacons",
+        "/api/health", "/api/conditions?location=", "/api/tides?station=|location=", "/api/locations", "/api/tides/stations", "/api/beacons",
         "/api/beacons/:id", "/api/stations", "/api/stations.geojson", "/api/arcos/realtime/:CODE.json",
         "/api/buoys/sofar", "/api/reefs/inshore",
       ],

@@ -13,7 +13,19 @@
     "ends": "2026-12-16T00:00:00-06:00",
     "expires": "2026-12-15T03:00:00-06:00",
     "description": "* WHAT...Northwest winds 15 to 25 kt and seas 4 to 7 ft.\n\n* WHERE...Portions of Gulf of America.\n\n* WHEN...Until midnight CST Tuesday night.\n\n* IMPACTS...Conditions will be hazardous to small craft.",
-    "instruction": "Inexperienced mariners, especially those operating smaller\nvessels, should avoid navigating in hazardous conditions."
+    "instruction": "Inexperienced mariners, especially those operating smaller\nvessels, should avoid navigating in hazardous conditions.",
+    "geocode": {
+     "SAME": [
+      "077630",
+      "077631",
+      "077632"
+     ],
+     "UGC": [
+      "GMZ630",
+      "GMZ631",
+      "GMZ632"
+     ]
+    }
    }
   }
  ]

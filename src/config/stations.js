@@ -21,8 +21,6 @@ export const TIDE_STATIONS = [
 ];
 export const DEFAULT_TIDE_STATION = "8733821";
 
-// Live water-level gauge used to show "observed vs predicted".
-export const OBSERVED_WATER_LEVEL_STATION = { id: "8735180", name: "Dauphin Island" };
 
 // NWS
 export const NWS_OBS_STATIONS = ["KBFM", "KMOB", "KJKA"]; // Mobile Downtown, Mobile Regional, Gulf Shores
@@ -50,7 +48,6 @@ export const BEACONS = [
     lat: 30.4385, lon: -88.0114, owner: "Dauphin Island Sea Lab (ARCOS)",
     sources: [
       { disl: "mb" },
-      { ndbc: "MBLA1", files: ["txt"] },
       { ndbc: "EFLA1", files: ["txt"], note: "E Range Front Light (NOAA PORTS), 1 km south" },
     ],
   },
@@ -66,7 +63,8 @@ export const BEACONS = [
   {
     id: "cedarpoint", code: "CEDARPOINT", name: "Cedar Point", type: "met_hydro",
     lat: 30.3085, lon: -88.1395, owner: "Dauphin Island Sea Lab (ARCOS)",
-    sources: [{ disl: "cp" }, { ndbc: "CRTA1", files: ["txt"] }],
+    // NDBC CRTA1 is no longer published (404); DISL ARCOS only.
+    sources: [{ disl: "cp" }],
   },
   {
     id: "katrinacut", code: "KATRINACUT", name: "Katrina Cut", type: "met_hydro",
@@ -108,7 +106,7 @@ export const BEACONS = [
   {
     id: "westend", code: "WESTEND", name: "West End CP", type: "met_hydro",
     lat: 30.09, lon: -88.212, owner: "Dauphin Island Sea Lab",
-    sources: [{ ndbc: "42031", files: ["txt", "ocean"] }],
+    sources: [], // NDBC 42031 is no longer published (404); no free realtime feed located
   },
   {
     id: "gulfstatepark", code: "GULFSTATEPARK", name: "Gulf State Park Pier", type: "met_hydro",

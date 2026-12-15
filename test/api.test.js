@@ -78,8 +78,13 @@ test("beacons merge NDBC + CO-OPS and report sources", async () => {
   const dauphin = body.stations.find((s) => s.code === "DAUPHIN");
   assert.equal(dauphin.online, true);
   assert.equal(dauphin.sources.windKts.source, "NOAA CO-OPS 8735180");
+  // The Sofar fixture's last report is 2h20m before FIXTURE_NOW: stale, so null (never 0) and flagged.
   const sofar = body.stations.find((s) => s.code === "SOFAR");
-  assert.equal(typeof sofar.waveHeightFt, "number");
+  assert.equal(sofar.waveHeightFt, null);
+  assert.equal(sofar.online, false);
+  assert.equal(sofar.dataStatus, "stale");
+  assert.ok(sofar.staleFields.waveHeightFt);
+  assert.match(sofar.offlineReason, /No reading in the last 90 min/);
   const weeks = body.stations.find((s) => s.code === "WEEKSBAY");
   assert.equal(typeof weeks.salinityPsu, "number");
 });
@@ -91,14 +96,82 @@ test("ARCOS-compatible endpoint mirrors the app's expected shape", async () => {
   for (const k of ["timestamp", "wind_speed_kts", "wind_gust_kts", "wind_direction", "water_temp_f", "salinity", "water_level_ft"]) {
     assert.ok(k in row, `missing ${k}`);
   }
-  const missing = await get("/api/arcos/realtime/GULFSTATEPARK.json");
-  assert.equal(missing.status, 404);
+  // Known but offline stations answer 200 with null readings (no console 404s in the app).
+  const offline = await get("/api/arcos/realtime/GULFSTATEPARK.json");
+  assert.equal(offline.status, 200);
+  assert.equal(offline.body.online, false);
+  assert.ok(offline.body.offlineReason);
+  assert.equal(offline.body.data[0].wind_speed_kts, null);
+  const unknown = await get("/api/arcos/realtime/NOPE.json");
+  assert.equal(unknown.status, 404);
+});
+
+test("advisories are structured, zone-tagged and drive the rating", async () => {
+  const { body } = await get("/api/conditions");
+  assert.ok(Array.isArray(body.advisories));
+  assert.equal(body.advisories.length, 1);
+  const a = body.advisories[0];
+  assert.equal(a.event, "Small Craft Advisory");
+  assert.equal(a.zone, "GMZ631"); // default zone
+  for (const k of ["headline", "onset", "ends"]) assert.ok(a[k], `missing ${k}`);
+  assert.ok(["caution", "bad"].includes(body.rating));
+  assert.ok(body.ratingFactors.some((f) => f.factor === "advisory"));
+  const north = await get("/api/conditions?location=meaher");
+  assert.equal(north.body.advisories[0].zone, "GMZ630");
+  assert.equal(north.body.homeLocation.marineZone, "GMZ630");
+});
+
+test("outlook gives the next forecast period for the location's zone", async () => {
+  const { body } = await get("/api/conditions");
+  assert.equal(body.outlook.zone, "GMZ631");
+  assert.equal(body.outlook.period, "Tuesday");
+  assert.equal(body.outlook.wind.direction, "NW");
+  assert.equal(body.outlook.wind.maxKts, 20);
+  assert.equal(body.outlook.chop, "choppy");
+  assert.match(body.outlook.summary, /^NW 15–20 kts Tuesday, 2 ft, choppy$/);
+  assert.equal(body.outlook.level, "rough");
+  // A rougher next period raises the rating, with a reason.
+  assert.equal(body.rating, "bad");
+  assert.match(body.ratingReason, /Building wind/);
+});
+
+test("weather is labelled as an inland airport observation, with thresholds", async () => {
+  const { body } = await get("/api/conditions");
+  assert.equal(body.weather.stationId, "KBFM");
+  assert.equal(body.weather.stationName, "Mobile Downtown Airport");
+  assert.match(body.weather.stationNote, /not on the water/);
+  assert.equal(body.weather.showVisibility, false);
+  assert.deepEqual(body.thresholds.visibility, { showBelowMi: 5, cautionBelowMi: 3, noGoBelowMi: 1 });
+  assert.equal(body.thresholds.staleAfterMinutes, 90);
+});
+
+test("tides by home location: same-station observed vs predicted, local-day highs/lows", async () => {
+  const pc = await get("/api/tides");
+  assert.equal(pc.body.observed.available, false); // Point Clear has no gauge
+  assert.equal(pc.body.observed.stationId, "8733821");
+  const di = await get("/api/tides?location=dauphin");
+  assert.equal(di.body.stationId, "8735180");
+  assert.equal(di.body.location.id, "dauphin");
+  const o = di.body.observed;
+  assert.equal(o.available, true);
+  assert.equal(o.stationId, "8735180");
+  assert.equal(o.datum, "MLLW");
+  assert.equal(o.heightFt, 1.91);
+  assert.equal(typeof o.predictedFt, "number");
+  assert.ok(Math.abs(o.differenceFt - (o.heightFt - o.predictedFt)) <= 0.011);
+  assert.match(o.differenceText, /^Running (\d\.\d ft (above|below) predicted|on prediction)$/);
+  assert.ok(di.body.sun.sunrise && di.body.sun.sunset);
+  // "today" covers the whole Central-time day (FIXTURE_NOW is 6:10 PM CST on Dec 14).
+  const dayStart = Date.parse("2026-12-14T06:00:00Z") / 1000;
+  assert.ok(di.body.today.length >= 1);
+  assert.ok(di.body.today.every((e) => e.timestamp >= dayStart && e.timestamp < dayStart + 86400));
 });
 
 test("sofar buoy shape", async () => {
   const { body } = await get("/api/buoys/sofar");
   assert.equal(body.id, "sofar");
-  assert.equal(typeof body.significantWaveHeightFt, "number");
+  assert.equal(body.significantWaveHeightFt, null);
+  assert.equal(body.dataStatus, "stale");
 });
 
 test("geojson + static routes", async () => {

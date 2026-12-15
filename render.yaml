@@ -1,0 +1,16 @@
+# Render Blueprint — free web service. Everything this API calls is free (NOAA/NWS/NDBC).
+services:
+  - type: web
+    name: checkthebay
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DISL_API_KEY # optional: Dauphin Island Sea Lab ARCOS API key
+        sync: false

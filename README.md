@@ -1,48 +1,66 @@
-# CheckTheBay Backend (Clean Rebuild)
+# CheckTheBay API
 
-A lightweight Express backend for CheckTheBay providing tides, conditions, stations, and inshore reef data with a WorldTides-powered polling loop.
+Backend for [didyoucheckthebay.com](https://didyoucheckthebay.com): live Mobile Bay tides, weather,
+wind, water, marine forecast, alerts, radar and observing-station ("beacon") data.
 
-## Endpoints (base path `/api`)
-- `GET /api/tides` — Tide extremes and hourly heights (query `lat`, `lon` optional; defaults to Point Clear, AL).
-- `GET /api/conditions` — Current bay conditions (NWS hourly forecast + cached water temp stub).
-- `GET /api/conditions/tides` — Same as `/api/tides` for legacy callers.
-- `GET /api/stations` — Station list from `data/stations.json`.
-- `GET /api/reefs/inshore` — Inshore reef list from `data/reefs-inshore.json`.
+**Every data source is free and needs no paid key.** (The paid WorldTides API was replaced by NOAA.)
 
-## WorldTides Integration
-- Uses `WORLD_TIDES_API_KEY` environment variable.
-- Caches responses for 6 minutes; falls back to cached or bundled sample data when unavailable.
-- Normalizes to `{ updatedAt, currentHeight, nextHigh, nextLow, extremes[], hourly[] }`.
+| Data | Source |
+| --- | --- |
+| Tide predictions (highs/lows + hourly curve) | NOAA CO-OPS harmonic predictions — default station Point Clear (8733821) |
+| Observed water level, water temp, wind | NOAA CO-OPS sensors (Dauphin Island, Coast Guard Sector Mobile, State Docks, Fort Morgan) |
+| ARCOS stations (Dauphin Island Sea Lab) | NOAA NDBC realtime feeds (DPHA1, KATA1, MBLA1, …); direct DISL API when `DISL_API_KEY` is set |
+| Waves | NDBC: DISL Sofar Spotter (42357), Orange Beach buoy (42012) |
+| Salinity / water quality | NDBC: Weeks Bay NERR (WKQA1); DISL hydro stations with `DISL_API_KEY` |
+| Weather now | NWS observations (KBFM → KMOB → KJKA fallback, then NWS hourly forecast) |
+| Marine forecast | NWS zones GMZ631 Southern / GMZ630 Northern Mobile Bay |
+| Alerts | NWS active alerts for both bay zones + Point Clear |
+| Radar | NWS NEXRAD KMOB loop |
+| Sun & moon | Computed locally (suncalc) |
 
-## Polling
-- Background poller runs every 10 minutes to refresh tides and conditions snapshots.
-- `/api/conditions` also fetches on-demand with a 5-minute cache; upstream errors fall back to cached data when possible.
+Every upstream response is cached in memory with request de-duplication. If a source goes down, the
+last good value keeps being served (tides up to 48 h, everything else up to 6 h), so one outage
+never blanks the app. A background loop refreshes the caches every 5 minutes.
 
-## Running locally
+## Endpoints (base `/api`)
+
+| Route | Notes |
+| --- | --- |
+| `GET /conditions` (alias `/full-conditions`) | Everything for the conditions screen: `tides, weather, wind, water, marine, alerts, moon, sun, radar, rating` |
+| `GET /tides` (alias `/conditions/tides`) | `?station=8733821` or `?lat=&lon=` (nearest NOAA station). Shape: `{ currentHeight, trend, nextHigh, nextLow, extremes[], hourly[], observed }` |
+| `GET /tides/stations` | NOAA tide stations around the bay |
+| `GET /beacons`, `GET /beacons/:id` | Merged live readings per station, with per-field source + observation time |
+| `GET /stations`, `GET /stations.geojson` | Same stations as JSON / GeoJSON (for map layers) |
+| `GET /arcos/realtime/:CODE.json` | Drop-in replacement for the app's `api.disl.edu/arcos/realtime/...` calls |
+| `GET /buoys/sofar` | Shape used by the app's Sofar buoy card |
+| `GET /reefs/inshore` (legacy `/refs/inshore`) | Static inshore reef list |
+| `GET /health` | Uptime + cache status |
+
+Units: wind in knots, temperatures °F, heights in feet (tides relative to MLLW), timestamps in
+epoch seconds for tide points and ISO 8601 elsewhere.
+
+## Run locally
+
 ```bash
 npm install
-npm start
-# Server listens on PORT (default 8787) and mounts routes at /api
+npm start          # http://localhost:8787/api/conditions
+npm test           # offline tests against recorded NOAA/NWS responses
+npm run smoke -- http://localhost:8787   # live checks that real, fresh data is flowing
 ```
 
-## Render Deployment
-1. Create a new Web Service on Render, pointing to this repo.
-2. Set **Build Command** to `npm install`.
-3. Set **Start Command** to `node src/server.js`.
-4. Add environment variables:
-   - `PORT` (Render auto-assigns; leave default or set to 10000+ as needed)
-   - `WORLD_TIDES_API_KEY` (your WorldTides key)
-5. Deploy — Render will expose the public HTTPS URL. Example: `https://<app>.onrender.com/api/tides`.
+## Deploy (Render free tier)
 
-## Files
-- `src/server.js` — Express app, base router, and polling scheduler.
-- `src/api/` — Route handlers for tides, conditions, stations, reefs.
-- `src/lib/worldTides.js` — WorldTides client with caching and sample fallback.
-- `src/lib/normalize.js` — Tide normalization helpers.
-- `src/lib/snapshotStore.js` — In-memory + JSON file snapshot store.
-- `src/pollers/` — Polling orchestration for tides and conditions.
-- `data/` — Stations, reefs, and sample tide data.
+The app already calls `https://checkthebay.onrender.com`. `render.yaml` describes the service
+(free plan, Node 22, health check `/api/health`). Pushing to `main` redeploys when auto-deploy is on.
+After a deploy, run `npm run smoke` to verify production.
 
-## Environment variables
-- `PORT` — Server port (defaults to 8787).
-- `WORLD_TIDES_API_KEY` — Required for live tide data; if unset, sample data is served.
+Free-tier note: Render sleeps the service after 15 minutes without traffic; the first request after
+that takes ~30–60 s.
+
+### Environment variables
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `PORT` | no | Set by Render |
+| `DISL_API_KEY` | no | Dauphin Island Sea Lab ARCOS API key (free, request from DISL). Adds water temp, salinity, dissolved oxygen and turbidity at all ARCOS stations, plus Middle Bay Lighthouse and Battleship Park met data. |
+| `HTTP_USER_AGENT` | no | Override the User-Agent sent to NOAA/NWS |

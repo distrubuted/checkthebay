@@ -1,0 +1,84 @@
+{
+ "properties": {
+  "@id": "https://api.weather.gov/stations/KBFM/observations/2026-12-14T22:55:00+00:00",
+  "@type": "wx:ObservationStation",
+  "elevation": {
+   "unitCode": "wmoUnit:m",
+   "value": 8
+  },
+  "station": "https://api.weather.gov/stations/KBFM",
+  "stationId": "KBFM",
+  "stationName": "Mobile, Mobile Downtown Airport",
+  "timestamp": "2026-12-14T22:55:00+00:00",
+  "textDescription": "Mostly Cloudy",
+  "icon": "https://api.weather.gov/icons/land/night/bkn?size=medium",
+  "temperature": {
+   "unitCode": "wmoUnit:degC",
+   "value": 18,
+   "qualityControl": "V"
+  },
+  "dewpoint": {
+   "unitCode": "wmoUnit:degC",
+   "value": 17,
+   "qualityControl": "V"
+  },
+  "windDirection": {
+   "unitCode": "wmoUnit:degree_(angle)",
+   "value": 200,
+   "qualityControl": "V"
+  },
+  "windSpeed": {
+   "unitCode": "wmoUnit:km_h-1",
+   "value": 5.544,
+   "qualityControl": "V"
+  },
+  "windGust": {
+   "unitCode": "wmoUnit:km_h-1",
+   "value": null,
+   "qualityControl": "Z"
+  },
+  "barometricPressure": {
+   "unitCode": "wmoUnit:Pa",
+   "value": 100575.74,
+   "qualityControl": "V"
+  },
+  "seaLevelPressure": {
+   "unitCode": "wmoUnit:Pa",
+   "value": null,
+   "qualityControl": "Z"
+  },
+  "visibility": {
+   "unitCode": "wmoUnit:m",
+   "value": 11265.41,
+   "qualityControl": "C"
+  },
+  "maxTemperatureLast24Hours": {
+   "unitCode": "wmoUnit:degC",
+   "value": null
+  },
+  "minTemperatureLast24Hours": {
+   "unitCode": "wmoUnit:degC",
+   "value": null
+  },
+  "precipitationLast3Hours": {
+   "unitCode": "wmoUnit:mm",
+   "value": null,
+   "qualityControl": "Z"
+  },
+  "relativeHumidity": {
+   "unitCode": "wmoUnit:percent",
+   "value": 93.884545007364,
+   "qualityControl": "V"
+  },
+  "windChill": {
+   "unitCode": "wmoUnit:degC",
+   "value": null,
+   "qualityControl": "V"
+  },
+  "heatIndex": {
+   "unitCode": "wmoUnit:degC",
+   "value": null,
+   "qualityControl": "V"
+  }
+ }
+}

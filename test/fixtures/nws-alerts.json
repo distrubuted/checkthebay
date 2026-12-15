@@ -1,0 +1,20 @@
+{
+ "features": [
+  {
+   "properties": {
+    "id": "urn:oid:2.49.0.1.840.0.7c02b5e32effa85179dab4c0149d048c20661c71.001.1",
+    "event": "Small Craft Advisory",
+    "headline": "Small Craft Advisory issued December 14 at 4:54PM CST until December 16 at 12:00AM CST by NWS Mobile AL",
+    "severity": "Minor",
+    "urgency": "Expected",
+    "areaDesc": "North Mobile Bay; South Mobile Bay; Mississippi Sound; Perdido Bay Area; Pensacola Bay Area including Santa Rosa Sound; Western Choctawhatchee Bay; Eastern Choctawhatchee Bay; Coastal waters from Pensacola FL to Pascagoula MS out 20 NM; Coastal waters from Okaloosa-Walton County Line to Pensacola FL out 20 NM; Waters from Pensacola FL to Pascagoula MS from 20 to 60 NM; Waters from Okaloosa-Walton County Line to Pensacola FL from 20 to 60 NM",
+    "onset": "2026-12-14T16:54:00-06:00",
+    "effective": "2026-12-14T16:54:00-06:00",
+    "ends": "2026-12-16T00:00:00-06:00",
+    "expires": "2026-12-15T03:00:00-06:00",
+    "description": "* WHAT...Northwest winds 15 to 25 kt and seas 4 to 7 ft.\n\n* WHERE...Portions of Gulf of America.\n\n* WHEN...Until midnight CST Tuesday night.\n\n* IMPACTS...Conditions will be hazardous to small craft.",
+    "instruction": "Inexperienced mariners, especially those operating smaller\nvessels, should avoid navigating in hazardous conditions."
+   }
+  }
+ ]
+}

@@ -1,10 +1,11 @@
-FROM node:18-alpine
-
+FROM node:22-alpine
 WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN npm install --production || npm install --production
-COPY . .
-
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY src ./src
+COPY data ./data
 ENV PORT=8787
-EXPOSE ${PORT}
+EXPOSE 8787
+USER node
 CMD ["node", "src/server.js"]

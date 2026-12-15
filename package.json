@@ -1,18 +1,21 @@
 {
   "name": "checkthebay-backend",
-  "version": "1.0.0",
-  "description": "Backend service for CheckTheBay with tides, conditions, stations, and reefs endpoints.",
+  "version": "2.0.0",
+  "description": "CheckTheBay API: live Mobile Bay tides, weather, marine forecast and station data from free NOAA/NWS/DISL sources.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "lint": "echo \"No lint configured\"",
-    "test": "echo \"No tests configured\""
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js",
+    "smoke": "node scripts/smoke.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
     "cors": "^2.8.5",
-    "express": "^4.19.2"
-  }
+    "express": "^4.19.2",
+    "suncalc": "^1.9.0"
+  },
+  "type": "module"
 }

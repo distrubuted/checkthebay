@@ -1,0 +1,27 @@
+{
+ "properties": {
+  "updated": "2026-12-14T15:02:00-06:00",
+  "periods": [
+   {
+    "number": 1,
+    "name": "Tonight",
+    "detailedForecast": "West winds 10 to 15 knots, becoming northwest 15 to 20 knots late this evening and overnight. Waves around 2 feet. Choppy."
+   },
+   {
+    "number": 2,
+    "name": "Tuesday",
+    "detailedForecast": "Northwest winds 15 to 20 knots, diminishing to 10 to 15 knots in the afternoon. Waves around 2 feet. Choppy."
+   },
+   {
+    "number": 3,
+    "name": "Tuesday Night",
+    "detailedForecast": "Northwest winds 10 to 15 knots. Waves around 2 feet. A moderate chop."
+   },
+   {
+    "number": 4,
+    "name": "Wednesday",
+    "detailedForecast": "East winds around 5 knots. Waves 1 foot or less. Smooth."
+   }
+  ]
+ }
+}
